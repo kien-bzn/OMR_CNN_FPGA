@@ -1,0 +1,28 @@
+# Môi trường ảo & cache Python
+venv/
+__pycache__/
+*.pyc
+.vscode/
+
+# File tạm của Intel Quartus Prime
+db/
+incremental_db/
+output_files/
+greybox_tmp/
+*.qws
+*.bak
+*.rpt
+*.smsg
+*.summary
+*.jdi
+*.pin
+*.done
+*.sof
+*.pof
+
+# File tạm của ModelSim / QuestaSim
+work/
+transcript
+vsim.wlf
+*.wlf
+*.vstf
