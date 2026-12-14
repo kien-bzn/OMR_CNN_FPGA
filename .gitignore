@@ -27,3 +27,22 @@ vsim.wlf
 *.wlf
 *.vstf
 generate_faint.py
+
+# Local faint generator
+python/generate_faint.py
+
+# Quartus & ModelSim build artifacts
+quartus/db/
+quartus/incremental_db/
+quartus/output_files/
+quartus/simulation/
+*.rpt
+*.summary
+*.smsg
+*.sof
+*.pof
+*.jdi
+*.pin
+tb/work/
+*.wlf
+transcript
