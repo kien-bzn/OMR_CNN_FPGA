@@ -2,13 +2,21 @@
 generate_faint.py — Công cụ tự động sinh dữ liệu lớp `faint` (nhãn 3 / 2'b11)
 từ ảnh `empty` thật định dạng 16x16 Inverted Grayscale (.hex) cho dự án OMR_CNN_FPGA.
 
+Phiên bản v3 (tách dứt điểm ranh giới với `crossed` trên độ phân giải 16x16):
+  - 70% Dạng 1 (light_erased): tô mờ đều / vệt tẩy rộng phủ 75%–100% lòng ô,
+    cường độ nhạt-trung bình 0x1E–0x4E (30–78), làm mịn Gaussian.
+  - 30% Dạng 2 (soft_smudge): vệt tẩy loang không đều phủ 55%–85% lòng ô,
+    cường độ mềm 0x22–0x54 (34–84), bỏ hoàn toàn chấm đậm cục bộ (0x90) của v2
+    vì trên lưới 16x16 chấm đậm nhỏ trong lòng ô trùng đặc trưng với nét gạch `crossed`.
+
 Cách chạy trên Windows venv của dự án:
-    .\\venv\\Scripts\\python.exe generate_faint.py ^
-        --input-dir dataset\\empty ^
-        --output-dir dataset\\faint ^
-        --num-samples 500 ^
-        --save-png ^
-        --preview faint_preview.png
+    .\\venv\\Scripts\\python.exe generate_faint.py `
+        --input-dir "F:\\HUST-o-F\\VHDL-2026.1\\Project cuoi ky\\data\\bubble_16x16_aligned\\empty" `
+        --output-dir "F:\\HUST-o-F\\VHDL-2026.1\\Project cuoi ky\\data\\bubble_16x16_aligned\\faint" `
+        --num-samples 500 `
+        --save-png `
+        --preview "F:\\HUST-o-F\\VHDL-2026.1\\Project cuoi ky\\data\\faint_preview_v3.png" `
+        --filled-ref-dir "F:\\HUST-o-F\\VHDL-2026.1\\Project cuoi ky\\data\\bubble_16x16_aligned\\filled"
 """
 
 from __future__ import annotations
@@ -86,131 +94,87 @@ def synth_light_erased(
     img: np.ndarray, inner: np.ndarray, rng: np.random.Generator
 ) -> np.ndarray:
     """
-    Dạng 1 (40%): Tô mờ đều hoặc tẩy xóa còn vệt xám trong lòng ô.
-    Cường độ lòng ô: 0x14–0x48 (20–72), phủ 60%–100% lòng elip.
+    Dạng 1 (70%): Tô mờ đều hoặc tẩy xóa còn vệt xám mịn phủ rộng trong lòng ô.
+    Cường độ lòng ô 0x1E–0x4E (30–78), phủ 75%–100% lòng elip, làm mịn Gaussian.
     """
     out = img.astype(np.float32).copy()
     ys, xs = np.where(inner > 0)
     if len(xs) == 0:
         return img.copy()
 
-    base_intensity = rng.uniform(22.0, 62.0)
+    base_intensity = rng.uniform(34.0, 72.0)
     yy, xx = np.mgrid[:16, :16].astype(np.float32)
     angle = rng.uniform(0, 2 * np.pi)
     grad = np.cos(angle) * (xx - xs.mean()) + np.sin(angle) * (yy - ys.mean())
     grad = grad / (np.abs(grad).max() + 1e-5)
 
-    field = base_intensity * (1.0 + rng.uniform(0.15, 0.35) * grad)
-    field += rng.normal(0.0, rng.uniform(4.0, 10.0), size=(16, 16))
-    field = np.clip(field, 14.0, 72.0)
+    field = base_intensity * (1.0 + rng.uniform(0.08, 0.22) * grad)
+    field += rng.normal(0.0, rng.uniform(3.0, 6.0), size=(16, 16))
+    field = np.clip(field, 30.0, 78.0)
 
-    coverage = rng.uniform(0.60, 1.0)
+    coverage = rng.uniform(0.75, 1.0)
     if coverage < 0.98:
         drop_mask = rng.random((16, 16)) < coverage
         mark = field * inner * drop_mask
     else:
         mark = field * inner
 
-    mark = cv2.GaussianBlur(mark.astype(np.float32), (3, 3), sigmaX=rng.uniform(0.45, 0.75))
+    mark = cv2.GaussianBlur(mark.astype(np.float32), (3, 3), sigmaX=rng.uniform(0.55, 0.85))
     allow = cv2.dilate(inner, np.ones((3, 3), np.uint8), iterations=1)
-    mark = np.clip(mark * allow, 0.0, 74.0)
+    mark = np.clip(mark * allow, 0.0, 82.0)
 
     out = np.maximum(out, mark)
     return np.clip(np.round(out), 0, 255).astype(np.uint8)
 
 
-def synth_partial_fill(
+def synth_soft_smudge(
     img: np.ndarray, inner: np.ndarray, rng: np.random.Generator
 ) -> np.ndarray:
     """
-    Dạng 2 (40%): Tô dở một phần diện tích lòng ô (< 50%), phần còn lại trống.
-    Cường độ vùng tô dở: 0x38–0x90 (56–144).
+    Dạng 2 (30%): Vệt tẩy loang không đều phủ 55%–85% lòng ô, cường độ mềm 0x22–0x54 (34–84).
+    Không tạo chấm đậm sắc cạnh để tách biệt hoàn toàn với nét gạch của lớp `crossed`.
     """
     out = img.astype(np.float32).copy()
     ys, xs = np.where(inner > 0)
     if len(xs) == 0:
         return img.copy()
 
-    idx = int(rng.integers(0, len(xs)))
-    px, py = float(xs[idx]), float(ys[idx])
+    cx = float(xs.mean()) + rng.uniform(-1.5, 1.5)
+    cy = float(ys.mean()) + rng.uniform(-1.0, 1.0)
 
-    inner_w = max(2.0, float(xs.max() - xs.min() + 1))
+    inner_w = max(2.5, float(xs.max() - xs.min() + 1))
     inner_h = max(2.0, float(ys.max() - ys.min() + 1))
-    rx = rng.uniform(0.28, 0.48) * inner_w
-    ry = rng.uniform(0.32, 0.55) * inner_h
+    rx = rng.uniform(0.52, 0.78) * inner_w
+    ry = rng.uniform(0.55, 0.82) * inner_h
 
     yy, xx = np.mgrid[:16, :16].astype(np.float32)
-    dist2 = ((xx - px) / max(rx, 0.8)) ** 2 + ((yy - py) / max(ry, 0.8)) ** 2
-    blob_mask = (dist2 <= 1.0) & (inner > 0)
+    dist2 = ((xx - cx) / max(rx, 1.0)) ** 2 + ((yy - cy) / max(ry, 1.0)) ** 2
+    falloff = np.exp(-0.9 * dist2)
 
-    frac = blob_mask.sum() / max(1, inner.sum())
-    if frac > 0.48:
-        blob_mask = (dist2 <= 0.65) & (inner > 0)
-    elif frac < 0.15:
-        blob_mask = (dist2 <= 1.6) & (inner > 0)
+    peak = rng.uniform(42.0, 82.0)
+    mark = (peak * falloff + rng.normal(0.0, 4.0, size=(16, 16))) * inner
+    mark = np.clip(mark, 0.0, 84.0)
 
-    intensity = rng.uniform(56.0, 138.0)
-    mark = np.zeros((16, 16), dtype=np.float32)
-    noise = rng.normal(0.0, 10.0, size=(16, 16))
-    mark[blob_mask] = np.clip(intensity + noise[blob_mask], 40.0, 144.0)
-
-    mark = cv2.GaussianBlur(mark, (3, 3), sigmaX=rng.uniform(0.4, 0.65))
+    mark = cv2.GaussianBlur(mark.astype(np.float32), (3, 3), sigmaX=rng.uniform(0.65, 0.95))
     allow = cv2.dilate(inner, np.ones((3, 3), np.uint8), iterations=1)
-    mark = mark * allow
+    mark = np.clip(mark * allow, 0.0, 86.0)
 
     out = np.maximum(out, mark)
-    return np.clip(np.round(out), 0, 255).astype(np.uint8)
-
-
-def synth_short_stroke(
-    img: np.ndarray, inner: np.ndarray, rng: np.random.Generator
-) -> np.ndarray:
-    """
-    Dạng 3 (20%): 1–2 nét quẹt hoặc chấm ngắn nằm gọn trong lòng elip (không xuyên viền).
-    Cường độ: 0x28–0x78 (40–120).
-    """
-    out = img.astype(np.float32).copy()
-    ys, xs = np.where(inner > 0)
-    if len(xs) < 2:
-        return img.copy()
-
-    canvas = np.zeros((16, 16), dtype=np.float32)
-    num_strokes = int(rng.choice([1, 2], p=[0.65, 0.35]))
-
-    for _ in range(num_strokes):
-        i1 = int(rng.integers(0, len(xs)))
-        p1 = (int(xs[i1]), int(ys[i1]))
-        dists = np.hypot(xs - p1[0], ys - p1[1])
-        cand = np.where((dists >= 1.0) & (dists <= 3.2))[0]
-        if len(cand) > 0:
-            i2 = int(rng.choice(cand))
-            p2 = (int(xs[i2]), int(ys[i2]))
-        else:
-            p2 = p1
-
-        val = float(rng.uniform(44.0, 118.0))
-        cv2.line(canvas, p1, p2, color=val, thickness=1)
-
-    canvas = cv2.GaussianBlur(canvas, (3, 3), sigmaX=rng.uniform(0.35, 0.55))
-    canvas = canvas * inner
-    out = np.maximum(out, canvas)
     return np.clip(np.round(out), 0, 255).astype(np.uint8)
 
 
 def generate_one_faint(
     empty_img: np.ndarray, rng: np.random.Generator, mode: str | None = None
 ) -> Tuple[np.ndarray, str]:
-    """Sinh 1 mẫu faint từ 1 ảnh empty thật."""
+    """Sinh 1 mẫu faint v3 từ 1 ảnh empty thật (70% light_erased, 30% soft_smudge)."""
     inner, _ = extract_inner_mask(empty_img)
     if mode is None:
-        mode = str(rng.choice(["light_erased", "partial_fill", "short_stroke"], p=[0.4, 0.4, 0.2]))
+        mode = str(rng.choice(["light_erased", "soft_smudge"], p=[0.7, 0.3]))
 
     if mode == "light_erased":
         return synth_light_erased(empty_img, inner, rng), mode
-    if mode == "partial_fill":
-        return synth_partial_fill(empty_img, inner, rng), mode
-    if mode == "short_stroke":
-        return synth_short_stroke(empty_img, inner, rng), mode
+    if mode == "soft_smudge":
+        return synth_soft_smudge(empty_img, inner, rng), mode
     raise ValueError(f"Mode không hợp lệ: {mode}")
 
 
@@ -220,13 +184,12 @@ def save_preview_grid(
     preview_path: Path,
     filled_samples: list[Tuple[str, np.ndarray]] | None = None,
 ) -> None:
-    """Xuất ảnh lưới so sánh: Empty gốc | 3 dạng Faint | Filled tham chiếu (nếu có)."""
+    """Xuất ảnh lưới so sánh: Empty gốc | 2 dạng Faint v3 | Filled tham chiếu."""
     n_cols = min(5, len(empty_samples))
     rows_meta = [
         ("Empty (gốc)", None),
-        ("Faint 1: Tô mờ / Tẩy", "light_erased"),
-        ("Faint 2: Tô dở (<50%)", "partial_fill"),
-        ("Faint 3: Chấm / Quẹt ngắn", "short_stroke"),
+        ("Faint 1: Tô mờ đều (70%)", "light_erased"),
+        ("Faint 2: Vệt tẩy loang (30%)", "soft_smudge"),
     ]
     if filled_samples:
         rows_meta.append(("Filled (tham chiếu)", "filled_ref"))
@@ -252,7 +215,7 @@ def save_preview_grid(
                 inner, _ = extract_inner_mask(empty_img)
                 inner_vals = faint_img[inner > 0]
                 in_max = int(inner_vals.max()) if len(inner_vals) else 0
-                in_nz = int((inner_vals >= 12).sum())
+                in_nz = int((inner_vals >= 16).sum())
                 in_tot = max(1, int(inner.sum()))
                 vis = 255 - faint_img
                 title = f"in_max=0x{in_max:02X} ({in_nz}/{in_tot})"
@@ -267,7 +230,7 @@ def save_preview_grid(
             if c == 0:
                 ax.set_ylabel(row_label, fontsize=9, fontweight="bold", rotation=90, labelpad=8)
 
-    fig.suptitle("So sánh Empty gốc → 3 dạng Faint tự sinh → Filled tham chiếu (16×16)", fontsize=11, fontweight="bold")
+    fig.suptitle("Faint v3 (70% Tô mờ đều + 30% Vệt tẩy loang mềm, bỏ chấm đậm cục bộ)", fontsize=11, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     preview_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(preview_path, bbox_inches="tight")
@@ -275,7 +238,7 @@ def save_preview_grid(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Sinh dữ liệu lớp faint (16x16 .hex) từ ảnh empty thật.")
+    parser = argparse.ArgumentParser(description="Sinh dữ liệu lớp faint v3 (16x16 .hex) từ ảnh empty thật.")
     parser.add_argument("--input-dir", type=Path, required=True, help="Thư mục chứa các file empty_*.hex")
     parser.add_argument("--output-dir", type=Path, required=True, help="Thư mục lưu file faint_*.hex đầu ra")
     parser.add_argument("--num-samples", type=int, default=500, help="Số lượng mẫu faint cần sinh (mặc định: 500)")
@@ -292,7 +255,7 @@ def main() -> None:
     rng = np.random.default_rng(args.seed)
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    counts = {"light_erased": 0, "partial_fill": 0, "short_stroke": 0}
+    counts = {"light_erased": 0, "soft_smudge": 0}
     for idx in range(args.num_samples):
         src_path = empty_files[idx % len(empty_files)]
         empty_img = load_hex_16x16(src_path)
@@ -304,7 +267,7 @@ def main() -> None:
         if args.save_png:
             save_png_16x16(faint_img, args.output_dir / f"{stem}.png")
 
-    print(f"Đã sinh {args.num_samples} mẫu faint vào: {args.output_dir}")
+    print(f"Đã sinh {args.num_samples} mẫu faint v3 vào: {args.output_dir}")
     print(f"Phân bố dạng faint: {counts}")
 
     if args.preview is not None:
