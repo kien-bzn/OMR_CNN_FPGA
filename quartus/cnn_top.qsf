@@ -37,24 +37,18 @@
 # -------------------------------------------------------------------------- #
 
 
-set_global_assignment -name FAMILY "Cyclone V"
-set_global_assignment -name DEVICE 5CGXFC7C7F23C8
-set_global_assignment -name TOP_LEVEL_ENTITY cnn_top
+set_global_assignment -name FAMILY "Cyclone IV E"
+set_global_assignment -name DEVICE EP4CE6E22C8
+set_global_assignment -name TOP_LEVEL_ENTITY fpga_top
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 20.1.1
 set_global_assignment -name PROJECT_CREATION_TIME_DATE "23:34:24  DECEMBER 14, 2026"
 set_global_assignment -name LAST_QUARTUS_VERSION "20.1.1 Lite Edition"
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name ERROR_CHECK_FREQUENCY_DIVISOR 256
-set_global_assignment -name VERILOG_FILE ../rtl/cnn_top.v
-set_global_assignment -name VERILOG_FILE ../rtl/conv_pool_engine.v
 set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
 set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
 set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 200 LFPM AIRFLOW"
 set_global_assignment -name POWER_BOARD_THERMAL_MODEL "NONE (CONSERVATIVE)"
-set_global_assignment -name VERILOG_FILE ../rtl/fc_argmax.v
-set_global_assignment -name VERILOG_FILE ../rtl/input_buffer.v
-set_global_assignment -name VERILOG_FILE ../rtl/mac_unit.v
-set_global_assignment -name VERILOG_FILE ../rtl/quant_relu.v
 set_global_assignment -name EDA_SIMULATION_TOOL "ModelSim-Altera (Verilog)"
 set_global_assignment -name EDA_TIME_SCALE "1 ps" -section_id eda_simulation
 set_global_assignment -name EDA_OUTPUT_DATA_FORMAT "VERILOG HDL" -section_id eda_simulation
@@ -107,7 +101,31 @@ set_global_assignment -name EDA_TEST_BENCH_FILE ../rtl/fc_argmax.v -section_id t
 set_global_assignment -name EDA_TEST_BENCH_FILE ../rtl/input_buffer.v -section_id tb_cnn_batch
 set_global_assignment -name EDA_TEST_BENCH_FILE ../rtl/mac_unit.v -section_id tb_cnn_batch
 set_global_assignment -name EDA_TEST_BENCH_FILE ../rtl/quant_relu.v -section_id tb_cnn_batch
-set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
 set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id Top
 set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id Top
 set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to clk
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led_busy
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led_class[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led_class[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led_class
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to rst_n
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to uart_rx_pin
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to uart_tx_pin
+set_location_assignment PIN_24 -to clk
+set_location_assignment PIN_23 -to uart_rx_pin
+set_location_assignment PIN_10 -to uart_tx_pin
+set_location_assignment PIN_88 -to rst_n
+set_location_assignment PIN_11 -to led_class[0]
+set_location_assignment PIN_7 -to led_class[1]
+set_location_assignment PIN_3 -to led_busy
+set_global_assignment -name SDC_FILE fpga_top.sdc
+set_global_assignment -name QSYS_FILE uart_sys.qsys
+set_global_assignment -name VERILOG_FILE ../rtl/cnn_top.v
+set_global_assignment -name VERILOG_FILE ../rtl/conv_pool_engine.v
+set_global_assignment -name VERILOG_FILE ../rtl/fc_argmax.v
+set_global_assignment -name VERILOG_FILE ../rtl/input_buffer.v
+set_global_assignment -name VERILOG_FILE ../rtl/mac_unit.v
+set_global_assignment -name VERILOG_FILE ../rtl/quant_relu.v
+set_global_assignment -name VERILOG_FILE ../rtl/fpga_top.v
+set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
