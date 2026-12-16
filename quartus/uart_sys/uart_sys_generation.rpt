@@ -1,0 +1,19 @@
+Info: Starting: Create HDL design files for synthesis
+Info: qsys-generate "C:\Users\Admin\Documents\STUDY MATERIAL\2026.1\VHDL\project\verilog3\quartus\uart_sys.qsys" --synthesis=VERILOG --output-directory="C:\Users\Admin\Documents\STUDY MATERIAL\2026.1\VHDL\project\verilog3\quartus\uart_sys\synthesis" --family="Cyclone IV E" --part=EP4CE6E22C8
+Progress: Loading quartus/uart_sys.qsys
+Progress: Reading input file
+Progress: Adding clk_0 [clock_source 20.1]
+Progress: Parameterizing module clk_0
+Progress: Adding rs232_0 [altera_up_avalon_rs232 17.1]
+Progress: Parameterizing module rs232_0
+Progress: Building connections
+Progress: Parameterizing connections
+Progress: Validating
+Progress: Done reading input file
+Info: uart_sys: Generating uart_sys "uart_sys" for QUARTUS_SYNTH
+Info: rs232_0: Starting Generation of RS232 UART
+Info: rs232_0: "uart_sys" instantiated altera_up_avalon_rs232 "rs232_0"
+Info: rst_controller: "uart_sys" instantiated altera_reset_controller "rst_controller"
+Info: uart_sys: Done "uart_sys" with 3 modules, 9 files
+Info: qsys-generate succeeded.
+Info: Finished: Create HDL design files for synthesis
