@@ -46,3 +46,12 @@ quartus/simulation/
 tb/work/
 *.wlf
 transcript
+
+# Local Notion notes & report preparation docs (not pushed to GitHub)
+local_docs/
+
+# Local LaTeX report & compiled PDF (not pushed to GitHub)
+report/
+
+# Qsys generated sopcinfo
+quartus/*.sopcinfo
