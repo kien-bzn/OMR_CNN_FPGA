@@ -24,8 +24,9 @@ SIZE = 36          # crop width/height in template pixels (bubble is about 27)
 TEMPLATE_W = 1557  # layout numbers below assume this template width
 SPLIT = 730        # template row between the header and the answer area
 
-# ==================== SCRIPT 2 CONFIG (VERBATIM) ====================
+# ==================== SCRIPT 2 CONFIG ====================
 IMG_SIZE = 16
+PAD_PX = 8         # zero-pad each side of 36x36 ink crop -> 52x52 before 16x16 (~5/8 bubble ratio)
 
 # ==================== FPGA UART PROTOCOL CONFIG =====================
 SYNC_REQ = 0xAA
@@ -325,11 +326,16 @@ def refine(rect, layout):
 # ====================================================================
 # PART 2: EXACT TRANSFORMATION FROM SCRIPT 2 (16x16 GRAY / .HEX)
 # ====================================================================
-def process_image_gray(img: Image.Image) -> np.ndarray:
-    """Returns 16x16 uint8 array (0 = clean paper, 255 = dark ink)"""
-    # 1. Convert to grayscale & resize
-    gray = img.convert("L").resize((IMG_SIZE, IMG_SIZE), Image.Resampling.LANCZOS)
-    arr = np.array(gray, dtype=np.float32)
+def process_image_gray(img: Image.Image, pad_px: int = PAD_PX) -> np.ndarray:
+    """Returns 16x16 uint8 array (0 = clean paper, 255 = dark ink).
+
+    Normalizes and inverts on the raw 36x36 crop first, zero-pads by `pad_px`
+    per side (36x36 -> 52x52 when pad_px=8) to match the trained dataset's
+    ~5/8 bubble-to-frame scale without grabbing neighboring rows, then resizes
+    to 16x16.
+    """
+    # 1. Convert raw crop to grayscale float32 BEFORE resizing
+    arr = np.array(img.convert("L"), dtype=np.float32)
 
     # 2. Lighting normalization: estimate local paper brightness (90th percentile)
     paper_white = np.percentile(arr, 90)
@@ -343,7 +349,18 @@ def process_image_gray(img: Image.Image) -> np.ndarray:
     # 4. Suppress faint paper grain noise (values < 15 become 0)
     ink[ink < 15] = 0.0
 
-    return np.round(ink).astype(np.uint8)
+    # 5. Zero-pad ink crop so resized bubble diameter/side matches ~5/8 (10/16 px)
+    if pad_px > 0:
+        ink = np.pad(ink, pad_px, mode="constant", constant_values=0.0)
+
+    # 6. Resize to 16x16 and suppress minor Lanczos halo noise
+    pil_ink = Image.fromarray(np.round(ink).astype(np.uint8)).resize(
+        (IMG_SIZE, IMG_SIZE), Image.Resampling.LANCZOS
+    )
+    out = np.array(pil_ink, dtype=np.uint8)
+    out[out < 15] = 0
+
+    return out
 
 
 def gray_to_hex(gray_arr: np.ndarray) -> list[str]:
@@ -354,6 +371,40 @@ def gray_to_hex(gray_arr: np.ndarray) -> list[str]:
 # ====================================================================
 # PART 3: SYSTEM GLUE (PC <-> FPGA UART + VISUAL COMPARISON OUTPUTS)
 # ====================================================================
+def open_fpga_serial(
+    port: str,
+    baud: int = DEFAULT_BAUD,
+    timeout: float = 1.0,
+) -> serial.Serial:
+    """Opens FPGA USB-UART in 8N2 mode and flushes the RTL framing FSM.
+
+    Why 8N2 (2 stop bits)?
+      The Intel UP RS-232 IP (`altera_up_rs232_counters.v`) uses
+      `BAUD_TICK_COUNT = 434` (435 cycles/bit at 50 MHz, 87.00 us per 10-bit
+      frame vs. 86.81 us ideal 115200 8N1). Using 2 stop bits adds an extra
+      stop-bit guard interval so continuous 259-byte bursts never drop trailing
+      bytes without modifying RTL.
+    """
+    ser = serial.Serial(
+        port=port,
+        baudrate=baud,
+        bytesize=serial.EIGHTBITS,
+        parity=serial.PARITY_NONE,
+        stopbits=serial.STOPBITS_TWO,
+        timeout=timeout,
+        write_timeout=timeout,
+    )
+    ser.dtr = False
+    ser.rts = False
+    time.sleep(0.05)
+    # Flush RTL FSM out of S_PIXELS back to S_WAIT_SYNC if a prior session aborted
+    ser.write(b"\x00" * 300)
+    ser.flush()
+    time.sleep(0.05)
+    ser.reset_input_buffer()
+    return ser
+
+
 def send_bubble_stop_and_wait(
     ser: serial.Serial,
     bubble_id: int,
@@ -367,16 +418,27 @@ def send_bubble_stop_and_wait(
     packet = bytes([SYNC_REQ, id_hi, id_lo]) + ink_arr.tobytes()
 
     for attempt in range(1, max_retries + 1):
+        ser.reset_input_buffer()
         t0 = time.perf_counter()
         ser.write(packet)
+        ser.flush()
         resp = ser.read(4)
         rtt_ms = (time.perf_counter() - t0) * 1000.0
 
-        if len(resp) == 4 and resp[0] == SYNC_ACK and resp[1] == id_hi and resp[2] == id_lo:
-            return resp[3] & 0x03, rtt_ms, attempt - 1
+        if (
+            len(resp) == 4
+            and resp[0] == SYNC_ACK
+            and resp[1] == id_hi
+            and resp[2] == id_lo
+            and resp[3] <= 3
+        ):
+            return int(resp[3]), rtt_ms, attempt - 1
 
+        # Re-sync RTL framing FSM before retrying
+        ser.write(b"\x00" * 300)
+        ser.flush()
+        time.sleep(0.05)
         ser.reset_input_buffer()
-        time.sleep(0.01)
 
     raise TimeoutError(f"FPGA failed to ACK bubble_id={bubble_id} after {max_retries} retries")
 
@@ -464,6 +526,8 @@ def main():
     ap.add_argument("-b", "--baud", type=int, default=DEFAULT_BAUD, help="UART baud rate (default: 115200)")
     ap.add_argument("-o", "--out", default="output", help="Output folder")
     ap.add_argument("-t", "--template", default=str(Path(__file__).with_name("template.jpg")))
+    ap.add_argument("--pad", type=int, default=PAD_PX,
+                    help=f"Zero-padding px per side on 36x36 ink crop before resizing to 16x16 (default: {PAD_PX})")
     ap.add_argument("--save-hex", action="store_true", help="Also export 256-byte .hex files for RTL debug")
     ap.add_argument("--dry-run", action="store_true", help="Skip UART hardware and test preprocessing only")
     args = ap.parse_args()
@@ -501,9 +565,9 @@ def main():
                 1,
             )
 
-            # Bridge OpenCV BGR crop -> PIL Image -> Script 2's exact process_image_gray()
+            # Bridge OpenCV BGR crop -> PIL Image -> process_image_gray() with zero-padding
             pil_crop = Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
-            ink_arr = process_image_gray(pil_crop)
+            ink_arr = process_image_gray(pil_crop, pad_px=args.pad)
 
             if args.save_hex:
                 hex_bytes = gray_to_hex(ink_arr)
@@ -532,9 +596,7 @@ def main():
         total_retries = 0
         t_uart0 = time.perf_counter()
         if not args.dry_run:
-            with serial.Serial(args.port, baudrate=args.baud, timeout=0.5) as ser:
-                time.sleep(0.1)
-                ser.reset_input_buffer()
+            with open_fpga_serial(args.port, baud=args.baud) as ser:
                 for rec in records:
                     pred, rtt_ms, retries = send_bubble_stop_and_wait(
                         ser, rec["bubble_id"], rec["ink_arr"]

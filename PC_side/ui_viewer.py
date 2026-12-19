@@ -359,9 +359,7 @@ class OMRFPGAGUI(tk.Tk):
                     self.progress_val = idx + 1
                     time.sleep(0.001)
             else:
-                with serial.Serial(port, baudrate=baud, timeout=0.5) as ser:
-                    time.sleep(0.1)
-                    ser.reset_input_buffer()
+                with pipe.open_fpga_serial(port, baud=baud) as ser:
                     for idx, rec in enumerate(self.records):
                         pred, rtt_ms, retries = pipe.send_bubble_stop_and_wait(
                             ser, rec["bubble_id"], rec["ink_arr"]
