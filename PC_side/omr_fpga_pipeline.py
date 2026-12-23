@@ -27,6 +27,7 @@ SPLIT = 730        # template row between the header and the answer area
 # ==================== SCRIPT 2 CONFIG ====================
 IMG_SIZE = 16
 PAD_PX = 8         # zero-pad each side of 36x36 ink crop -> 52x52 before 16x16 (~5/8 bubble ratio)
+NOISE_THRESH = 22  # suppress faint paper grain / shadow below this ink value (0..255)
 
 # ==================== FPGA UART PROTOCOL CONFIG =====================
 SYNC_REQ = 0xAA
@@ -326,7 +327,11 @@ def refine(rect, layout):
 # ====================================================================
 # PART 2: EXACT TRANSFORMATION FROM SCRIPT 2 (16x16 GRAY / .HEX)
 # ====================================================================
-def process_image_gray(img: Image.Image, pad_px: int = PAD_PX) -> np.ndarray:
+def process_image_gray(
+    img: Image.Image,
+    pad_px: int = PAD_PX,
+    noise_thresh: int = NOISE_THRESH,
+) -> np.ndarray:
     """Returns 16x16 uint8 array (0 = clean paper, 255 = dark ink).
 
     Normalizes and inverts on the raw 36x36 crop first, zero-pads by `pad_px`
@@ -346,8 +351,8 @@ def process_image_gray(img: Image.Image, pad_px: int = PAD_PX) -> np.ndarray:
     # 3. Invert so ink = high value (1..255), paper background = low value (~0)
     ink = 255.0 - arr
 
-    # 4. Suppress faint paper grain noise (values < 15 become 0)
-    ink[ink < 15] = 0.0
+    # 4. Suppress faint paper grain / shadow noise (values < noise_thresh become 0)
+    ink[ink < noise_thresh] = 0.0
 
     # 5. Zero-pad ink crop so resized bubble diameter/side matches ~5/8 (10/16 px)
     if pad_px > 0:
@@ -358,7 +363,7 @@ def process_image_gray(img: Image.Image, pad_px: int = PAD_PX) -> np.ndarray:
         (IMG_SIZE, IMG_SIZE), Image.Resampling.LANCZOS
     )
     out = np.array(pil_ink, dtype=np.uint8)
-    out[out < 15] = 0
+    out[out < noise_thresh] = 0
 
     return out
 
@@ -528,6 +533,8 @@ def main():
     ap.add_argument("-t", "--template", default=str(Path(__file__).with_name("template.jpg")))
     ap.add_argument("--pad", type=int, default=PAD_PX,
                     help=f"Zero-padding px per side on 36x36 ink crop before resizing to 16x16 (default: {PAD_PX})")
+    ap.add_argument("--noise-thresh", type=int, default=NOISE_THRESH,
+                    help=f"Paper noise/shadow cutoff threshold 0..255 (default: {NOISE_THRESH})")
     ap.add_argument("--save-hex", action="store_true", help="Also export 256-byte .hex files for RTL debug")
     ap.add_argument("--dry-run", action="store_true", help="Skip UART hardware and test preprocessing only")
     args = ap.parse_args()
@@ -567,7 +574,7 @@ def main():
 
             # Bridge OpenCV BGR crop -> PIL Image -> process_image_gray() with zero-padding
             pil_crop = Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
-            ink_arr = process_image_gray(pil_crop, pad_px=args.pad)
+            ink_arr = process_image_gray(pil_crop, pad_px=args.pad, noise_thresh=args.noise_thresh)
 
             if args.save_hex:
                 hex_bytes = gray_to_hex(ink_arr)

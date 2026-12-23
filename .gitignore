@@ -55,3 +55,6 @@ report/
 
 # Qsys generated sopcinfo
 quartus/*.sopcinfo
+
+# Local UI/pipeline exported outputs (large generated images & CSV)
+PC_side/output/
