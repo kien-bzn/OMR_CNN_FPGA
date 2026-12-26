@@ -27,7 +27,7 @@ SPLIT = 730        # template row between the header and the answer area
 # ==================== SCRIPT 2 CONFIG ====================
 IMG_SIZE = 16
 PAD_PX = 8         # zero-pad each side of 36x36 ink crop -> 52x52 before 16x16 (~5/8 bubble ratio)
-NOISE_THRESH = 22  # suppress faint paper grain / shadow below this ink value (0..255)
+NOISE_THRESH = 19  # suppress faint paper grain / shadow below this ink value (0..255)
 
 # ==================== FPGA UART PROTOCOL CONFIG =====================
 SYNC_REQ = 0xAA

@@ -81,10 +81,7 @@ class OMRFPGAGUI(tk.Tk):
 
         ttk.Label(top, text="Baud:").pack(side=tk.LEFT)
         self.baud_var = tk.IntVar(value=pipe.DEFAULT_BAUD)
-        ttk.Entry(top, textvariable=self.baud_var, width=8).pack(side=tk.LEFT, padx=(4, 10))
-
-        self.dry_run_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(top, text="Dry Run (No FPGA)", variable=self.dry_run_var).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Entry(top, textvariable=self.baud_var, width=8).pack(side=tk.LEFT, padx=(4, 12))
 
         self.btn_load = ttk.Button(top, text="1. Load Sheet Photo...", command=self._on_load_photo)
         self.btn_load.pack(side=tk.LEFT, padx=4)
@@ -337,44 +334,30 @@ class OMRFPGAGUI(tk.Tk):
         self.progress_max = len(self.records)
         port = self.port_var.get()
         baud = self.baud_var.get()
-        dry_run = self.dry_run_var.get()
-        self.worker_status = (
-            "Running Dry-Run simulation..." if dry_run else f"Streaming {len(self.records)} bubbles to FPGA on {port}..."
-        )
+        self.worker_status = f"Streaming {len(self.records)} bubbles to FPGA on {port}..."
 
-        threading.Thread(target=self._worker_uart, args=(port, baud, dry_run), daemon=True).start()
+        threading.Thread(target=self._worker_uart, args=(port, baud), daemon=True).start()
         self.after(50, self._poll_uart)
 
-    def _worker_uart(self, port: str, baud: int, dry_run: bool):
+    def _worker_uart(self, port: str, baud: int):
         retries_total = 0
         t0 = time.perf_counter()
         try:
-            if dry_run:
+            with pipe.open_fpga_serial(port, baud=baud) as ser:
                 for idx, rec in enumerate(self.records):
-                    # Heuristic preview only when board is unplugged
-                    ink_mean = float(rec["ink_arr"].mean())
-                    rec["fpga_pred"] = 0 if ink_mean > 55 else (3 if ink_mean > 18 else 1)
-                    rec["rtt_ms"] = 0.0
-                    rec["retries"] = 0
+                    pred, rtt_ms, retries = pipe.send_bubble_stop_and_wait(
+                        ser, rec["bubble_id"], rec["ink_arr"]
+                    )
+                    rec["fpga_pred"] = pred
+                    rec["rtt_ms"] = rtt_ms
+                    rec["retries"] = retries
+                    retries_total += retries
                     self.progress_val = idx + 1
-                    time.sleep(0.001)
-            else:
-                with pipe.open_fpga_serial(port, baud=baud) as ser:
-                    for idx, rec in enumerate(self.records):
-                        pred, rtt_ms, retries = pipe.send_bubble_stop_and_wait(
-                            ser, rec["bubble_id"], rec["ink_arr"]
-                        )
-                        rec["fpga_pred"] = pred
-                        rec["rtt_ms"] = rtt_ms
-                        rec["retries"] = retries
-                        retries_total += retries
-                        self.progress_val = idx + 1
 
             self.last_wall_s = time.perf_counter() - t0
             self.last_retries = retries_total
             self.has_predictions = True
-            mode_tag = "Dry-Run preview" if dry_run else f"FPGA ({port})"
-            self.worker_status = f"Completed {len(self.records)} bubbles via {mode_tag} in {self.last_wall_s:.2f}s."
+            self.worker_status = f"Completed {len(self.records)} bubbles via FPGA ({port}) in {self.last_wall_s:.2f}s."
         except Exception as e:
             self.worker_status = f"UART Error: {e}"
             self.after(0, lambda msg=str(e): messagebox.showerror("FPGA Communication Error", msg))
